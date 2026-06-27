@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[dev]"
+      # Mostly dependency-free (real committed regulation text, no
+      # Postgres/Neo4j/Chroma server needed) -- with one honest
+      # exception: test_dense_index.py uses a real in-process chromadb
+      # client, which downloads its ~79MB local embedding model on
+      # first use if it isn't already cached. Not a mock, a real (if
+      # slow on a cold cache) embedding call.
+      - run: pytest
+      - run: ruff check .
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+
+      - name: Wait for api (ingest must finish embedding ~2,800 real chunks first)
+        run: |
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8001/health && exit 0
+            sleep 5
+          done
+          echo "api never became healthy" >&2
+          exit 1
+
+      - name: Ask a real question and verify a relevant citation comes back
+        run: |
+          set -e
+          resp=$(curl -sf -X POST http://localhost:8001/ask \
+            -H "Content-Type: application/json" \
+            -d '{"query":"What is the bag limit for steelhead on the Columbia River?"}')
+          echo "$resp" | python3 -m json.tool
+
+          states=$(echo "$resp" | python3 -c "import sys,json; print(' '.join(c['state'] for c in json.load(sys.stdin)['citations']))")
+          echo "cited states: $states"
+          case "$states" in
+            *oregon*|*washington*) echo "got a Columbia River state in citations" ;;
+            *) echo "expected oregon or washington in citations" >&2; exit 1 ;;
+          esac
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs
