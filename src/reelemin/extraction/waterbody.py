@@ -15,6 +15,12 @@ _WATERBODY_NOUNS = (
     "River", "Creek", "Lake", "Bay", "Sound", "Reservoir", "Pond", "Strait", "Slough", "Fork"
 )
 
+# Capitalized only because it's sentence-initial or a common article,
+# not because it's part of the proper noun -- "The Columbia River"
+# would otherwise be captured whole, found by a test built around
+# exactly this case (a sentence starting with "The Columbia River").
+_LEADING_STOPWORDS = {"The", "A", "An", "This", "That", "From", "To", "In", "On", "At", "And", "Or"}
+
 _PATTERN = re.compile(
     r"\b([A-Z][A-Za-z'.-]*(?:\s+[A-Z][A-Za-z'.-]*){0,3}\s+(?:"
     + "|".join(_WATERBODY_NOUNS)
@@ -26,6 +32,8 @@ def extract_waterbodies(text: str) -> list[str]:
     matches = _PATTERN.findall(text)
     seen: dict[str, None] = {}
     for m in matches:
-        normalized = " ".join(m.split())
-        seen.setdefault(normalized, None)
+        words = m.split()
+        while len(words) > 2 and words[0] in _LEADING_STOPWORDS:
+            words = words[1:]
+        seen.setdefault(" ".join(words), None)
     return list(seen.keys())
