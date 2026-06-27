@@ -9,6 +9,7 @@ same data to a fresh database.
 from __future__ import annotations
 
 import logging
+import time
 
 import chromadb
 from neo4j import GraphDatabase
@@ -25,6 +26,24 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _wait_for_chroma(client: chromadb.HttpClient, attempts: int = 20, delay_seconds: float = 3.0) -> None:
+    """The official chromadb/chroma image has no shell tools to write a
+    Docker HEALTHCHECK against (no curl, no wget, no python3 on PATH --
+    checked by hand), so docker-compose's `service_started` is the best
+    dependency ordering available; "started" doesn't mean "accepting
+    connections yet." Retrying here instead of failing on the first
+    connection attempt.
+    """
+    for attempt in range(1, attempts + 1):
+        try:
+            client.heartbeat()
+            return
+        except Exception as exc:
+            logger.info("chroma not ready yet (attempt %d/%d): %s", attempt, attempts, exc)
+            time.sleep(delay_seconds)
+    raise RuntimeError(f"chroma did not become ready after {attempts} attempts")
+
+
 def main() -> None:
     pages = load_all_pages()
     chunks = chunk_pages(pages)
@@ -34,6 +53,7 @@ def main() -> None:
     logger.info("loaded %d pages, %d chunks", len(pages), len(chunks))
 
     chroma_client = chromadb.HttpClient(host=settings.chroma_host, port=settings.chroma_port)
+    _wait_for_chroma(chroma_client)
     dense_index = DenseIndex(chroma_client, settings.chroma_collection)
     dense_index.add_chunks(chunks)
     logger.info("wrote %d chunks to chroma", len(chunks))

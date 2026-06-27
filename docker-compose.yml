@@ -1,0 +1,61 @@
+services:
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      NEO4J_AUTH: neo4j/reelemin-dev
+    ports: ["7687:7687", "7474:7474"]
+    healthcheck:
+      test: ["CMD", "cypher-shell", "-u", "neo4j", "-p", "reelemin-dev", "RETURN 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # No Docker HEALTHCHECK here -- the official image has no curl, wget,
+  # or python3 on PATH to write one against (checked by hand). ingest.py
+  # retries its own connection instead of relying on compose to gate it.
+  chroma:
+    image: chromadb/chroma:latest
+    ports: ["8010:8000"]
+
+  ingest:
+    build: .
+    command: python -m reelemin.ingest
+    environment:
+      REELEMIN_NEO4J_URI: bolt://neo4j:7687
+      REELEMIN_CHROMA_HOST: chroma
+      REELEMIN_CHROMA_PORT: "8000"
+    depends_on:
+      neo4j: { condition: service_healthy }
+      chroma: { condition: service_started }
+    restart: "no"
+
+  api:
+    build: .
+    command: uvicorn reelemin.services.api.main:app --host 0.0.0.0 --port 8000
+    environment:
+      REELEMIN_NEO4J_URI: bolt://neo4j:7687
+      REELEMIN_CHROMA_HOST: chroma
+      REELEMIN_CHROMA_PORT: "8000"
+      # REELEMIN_GOOGLE_API_KEY left unset on purpose -- see
+      # src/reelemin/qa/llm.py. Pass it at runtime to turn on
+      # LLM-synthesized answers instead of extractive ones.
+    ports: ["8001:8000"]
+    depends_on:
+      ingest: { condition: service_completed_successfully }
+
+  prometheus:
+    image: prom/prometheus:latest
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: reelemin
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports: ["3000:3000"]
+    depends_on: [prometheus]

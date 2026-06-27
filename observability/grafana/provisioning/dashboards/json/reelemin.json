@@ -1,0 +1,30 @@
+{
+  "title": "Reel 'em In AI",
+  "uid": "reelemin-overview",
+  "timezone": "browser",
+  "refresh": "5s",
+  "time": { "from": "now-30m", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Questions answered",
+      "type": "stat",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [{ "expr": "sum(reelemin_questions_answered_total)" }]
+    },
+    {
+      "id": 2,
+      "title": "Questions answered / sec (LLM-synthesized vs extractive)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 16, "x": 8, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "Prometheus" },
+      "targets": [
+        {
+          "expr": "sum by (llm_synthesized) (rate(reelemin_questions_answered_total[5m]))",
+          "legendFormat": "llm_synthesized={{llm_synthesized}}"
+        }
+      ]
+    }
+  ]
+}
